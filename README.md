@@ -90,7 +90,7 @@ final readonly class GetMyOrders implements ActorAwareInterface
 
 ## Asynchronous actor-aware commands
 
-Actor-aware transport integration requires `componenta/cqrs-transport` 4.0+ and is enabled explicitly:
+Actor-aware transport integration requires `componenta/cqrs-transport` 5.0 or newer. Use 5.1 or newer with CQRS 5. Enable the integration explicitly.
 
 ```php
 return [
