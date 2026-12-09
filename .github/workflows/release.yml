@@ -5,6 +5,7 @@ on:
     branches:
       - main
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -20,31 +21,17 @@ jobs:
           - php: '8.4'
             cqrs: '4.0.0'
             transport: '5.0.0'
+            policy: '3.0.0'
           - php: '8.5'
             cqrs: '4.0.0'
             transport: '5.0.0'
+            policy: '3.0.0'
+          - php: '8.5.13'
+            cqrs: '5.0.0'
+            transport: '5.1.0'
+            policy: '4.0.0'
     steps:
       - uses: actions/checkout@v7
-      - name: Checkout policy v3 source
-        uses: actions/checkout@v7
-        with:
-          repository: componenta/policy
-          ref: v3.0.0
-          path: .ci/policy
-      - name: Checkout released CQRS v4 source
-        if: matrix.cqrs == '4.0.0'
-        uses: actions/checkout@v7
-        with:
-          repository: componenta/cqrs
-          ref: v4.0.0
-          path: .ci/cqrs
-      - name: Checkout released transport v5 source
-        if: matrix.transport == '5.0.0'
-        uses: actions/checkout@v7
-        with:
-          repository: componenta/cqrs-transport
-          ref: v5.0.0
-          path: .ci/cqrs-transport
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
@@ -53,20 +40,10 @@ jobs:
       - name: Configure Composer authentication
         run: composer config --global github-oauth.github.com "${{ github.token }}"
       - run: composer validate --strict
-      - name: Use current integration sources
-        shell: bash
-        run: |
-          composer config --json repositories.componenta-policy '{"type":"path","url":".ci/policy","options":{"versions":{"componenta/policy":"3.0.0"}}}'
-          if [ "${{ matrix.cqrs }}" = "4.0.0" ]; then
-            composer config --json repositories.componenta-cqrs '{"type":"path","url":".ci/cqrs","options":{"versions":{"componenta/cqrs":"4.0.0"}}}'
-          fi
-          if [ "${{ matrix.transport }}" = "5.0.0" ]; then
-            composer config --json repositories.componenta-cqrs-transport '{"type":"path","url":".ci/cqrs-transport","options":{"versions":{"componenta/cqrs-transport":"5.0.0"}}}'
-          fi
       - name: Select dependency versions
         shell: bash
         run: |
-          composer require --no-update "componenta/cqrs:${{ matrix.cqrs }}"
+          composer require --no-update "componenta/cqrs:${{ matrix.cqrs }}" "componenta/policy:${{ matrix.policy }}"
           composer require --dev --no-update "componenta/cqrs-transport:${{ matrix.transport }}"
       - name: Install dependency matrix
         shell: bash
@@ -96,12 +73,6 @@ jobs:
         php: ['8.4', '8.5']
     steps:
       - uses: actions/checkout@v7
-      - name: Checkout policy v3 source
-        uses: actions/checkout@v7
-        with:
-          repository: componenta/policy
-          ref: v3.0.0
-          path: .ci/policy
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
@@ -110,10 +81,6 @@ jobs:
       - name: Configure Composer authentication
         run: composer config --global github-oauth.github.com "${{ github.token }}"
       - run: composer validate --strict
-      - name: Use current policy v3 source
-        run: >-
-          composer config --json repositories.componenta-policy
-          '{"type":"path","url":".ci/policy","options":{"versions":{"componenta/policy":"3.0.0"}}}'
       - name: Remove development-only dependencies from core verification manifest
         run: composer remove --dev --no-update componenta/cqrs-transport pestphp/pest phpstan/phpstan
       - name: Install production dependencies only
@@ -143,12 +110,6 @@ jobs:
         php: ['8.4', '8.5']
     steps:
       - uses: actions/checkout@v7
-      - name: Checkout policy v3 source
-        uses: actions/checkout@v7
-        with:
-          repository: componenta/policy
-          ref: v3.0.0
-          path: .ci/policy
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
@@ -157,10 +118,6 @@ jobs:
       - name: Configure Composer authentication
         run: composer config --global github-oauth.github.com "${{ github.token }}"
       - run: composer validate --strict
-      - name: Use current policy v3 source
-        run: >-
-          composer config --json repositories.componenta-policy
-          '{"type":"path","url":".ci/policy","options":{"versions":{"componenta/policy":"3.0.0"}}}'
       - name: Select older optional transport
         run: composer require --dev --no-update componenta/cqrs-transport:3.0.0
       - name: Reject an incompatible transport dependency graph
