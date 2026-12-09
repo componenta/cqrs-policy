@@ -40,9 +40,6 @@
             "config-providers": [
                 "Componenta\\CQRS\\Policy\\ConfigProvider"
             ]
-        },
-        "branch-alias": {
-            "dev-refactor/unified-application-build-2026-11-27": "4.1.x-dev"
         }
     },
     "prefer-stable": true,
