@@ -10,11 +10,13 @@ on:
 permissions:
   contents: read
 
+env:
+  USE_SOURCE_CANDIDATES: ${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'Release v') }}
+  IDENTITY_SOURCE_REF: e5d93b82fb759fde3214da9bd87f5e5329d7d87d
+
 jobs:
   verify:
     runs-on: ubuntu-latest
-    env:
-      USE_QUEUE_CANDIDATE: ${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'Release v') }}
     strategy:
       fail-fast: false
       max-parallel: 1
@@ -30,20 +32,39 @@ jobs:
       - name: Configure Composer authentication
         run: composer config --global github-oauth.github.com "${{ github.token }}"
       - run: composer validate --strict
+      - name: Check out the Identity candidate
+        if: env.USE_SOURCE_CANDIDATES == 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: componenta/identity
+          ref: ${{ env.IDENTITY_SOURCE_REF }}
+          path: .ci/identity
+          persist-credentials: false
+      - name: Check out the Queue candidate
+        if: env.USE_SOURCE_CANDIDATES == 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: componenta/queue
+          ref: 719b8107c11d143d731a18cecdee480e43ab9b01
+          path: .ci/queue
+          persist-credentials: false
       - name: Check out the CQRS Queue candidate
-        if: env.USE_QUEUE_CANDIDATE == 'true'
+        if: env.USE_SOURCE_CANDIDATES == 'true'
         uses: actions/checkout@v7
         with:
           repository: componenta/cqrs-queue
           ref: e3e1f67619a131dfc193ebfce7a5f265167105a1
           path: .ci/cqrs-queue
           persist-credentials: false
-      - name: Select the pinned CQRS Queue source
-        if: env.USE_QUEUE_CANDIDATE == 'true'
+      - name: Select the pinned Queue and Identity sources
+        if: env.USE_SOURCE_CANDIDATES == 'true'
         shell: bash
         run: |
+          composer config --json repositories.identity '{"type":"path","url":".ci/identity","options":{"symlink":true,"versions":{"componenta/identity":"1.3.x-dev"}}}'
+          composer require --no-update 'componenta/identity:^1.3@dev'
+          composer config --json repositories.queue '{"type":"path","url":".ci/queue","options":{"symlink":true,"versions":{"componenta/queue":"1.1.x-dev"}}}'
           composer config --json repositories.cqrs-queue '{"type":"path","url":".ci/cqrs-queue","options":{"symlink":true,"versions":{"componenta/cqrs-queue":"1.1.x-dev"}}}'
-          composer require --dev --no-update 'componenta/cqrs-queue:^1.1@dev'
+          composer require --dev --no-update 'componenta/cqrs-queue:^1.1@dev' 'componenta/queue:^1.1@dev'
       - name: Install dependency matrix
         shell: bash
         env:
@@ -61,16 +82,18 @@ jobs:
 
             sleep $((attempt * 20))
           done
-      - name: Verify which CQRS Queue sources were installed
-        if: env.USE_QUEUE_CANDIDATE == 'true'
+      - name: Verify the installed candidate sources
+        if: env.USE_SOURCE_CANDIDATES == 'true'
         shell: bash
         run: |
           php -r '
           require "vendor/autoload.php";
-          $checkout = realpath(".ci/cqrs-queue");
-          $installation = Composer\InstalledVersions::getInstallPath("componenta/cqrs-queue");
-          if ($checkout === false || $installation === null || realpath($installation) !== $checkout) {
-              throw new RuntimeException("CQRS Queue did not resolve from the pinned checkout.");
+          foreach (["identity", "queue", "cqrs-queue"] as $name) {
+              $checkout = realpath(".ci/" . $name);
+              $installation = Composer\InstalledVersions::getInstallPath("componenta/" . $name);
+              if ($checkout === false || $installation === null || realpath($installation) !== $checkout) {
+                  throw new RuntimeException($name . " did not resolve from the pinned checkout.");
+              }
           }
           '
       - run: composer test
@@ -103,6 +126,20 @@ jobs:
       - name: Configure Composer authentication
         run: composer config --global github-oauth.github.com "${{ github.token }}"
       - run: composer validate --strict
+      - name: Check out the Identity candidate
+        if: env.USE_SOURCE_CANDIDATES == 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: componenta/identity
+          ref: ${{ env.IDENTITY_SOURCE_REF }}
+          path: .ci/identity
+          persist-credentials: false
+      - name: Select the pinned Identity source
+        if: env.USE_SOURCE_CANDIDATES == 'true'
+        shell: bash
+        run: |
+          composer config --json repositories.identity '{"type":"path","url":".ci/identity","options":{"symlink":true,"versions":{"componenta/identity":"1.3.x-dev"}}}'
+          composer require --no-update 'componenta/identity:^1.3@dev'
       - name: Select the independent core graph
         shell: bash
         run: |
@@ -120,8 +157,16 @@ jobs:
           if (!is_array((new Componenta\CQRS\Policy\ConfigProvider())())) {
               throw new RuntimeException("Policy ConfigProvider did not return configuration.");
           }
-          if (interface_exists(Componenta\CQRS\Queue\CommandCodecInterface::class)) {
-              throw new RuntimeException("The independent policy graph contains CQRS Queue.");
+          if (Composer\InstalledVersions::isInstalled("componenta/cqrs-queue")
+              || Composer\InstalledVersions::isInstalled("componenta/queue")) {
+              throw new RuntimeException("The independent policy graph contains Queue packages.");
+          }
+          if (getenv("USE_SOURCE_CANDIDATES") === "true") {
+              $checkout = realpath(".ci/identity");
+              $installation = Composer\InstalledVersions::getInstallPath("componenta/identity");
+              if ($checkout === false || $installation === null || realpath($installation) !== $checkout) {
+                  throw new RuntimeException("Identity did not resolve from the pinned checkout.");
+              }
           }
           '
 
