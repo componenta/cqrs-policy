@@ -11,12 +11,12 @@
         "componenta/policy": "^3.0 || ^4.0"
     },
     "require-dev": {
-        "componenta/cqrs-transport": "^5.0",
+        "componenta/cqrs-queue": "^1.1",
         "pestphp/pest": "^4.0",
         "phpstan/phpstan": "^2.0"
     },
     "suggest": {
-        "componenta/cqrs-transport": "5.0+ adds composite actor-aware JSON command serialization. Use 5.1+ with CQRS 5."
+        "componenta/cqrs-queue": "1.1+ provides native queued command delivery and actor-aware command codecs."
     },
     "autoload": {
         "psr-4": {

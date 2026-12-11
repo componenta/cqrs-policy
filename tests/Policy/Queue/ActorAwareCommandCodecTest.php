@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-use Componenta\CQRS\Command\Transport\CommandSerializerSupportInterface;
-use Componenta\CQRS\Command\Transport\TransportException;
-use Componenta\CQRS\Policy\Transport\ActorAwareJsonCommandSerializer;
+use Componenta\CQRS\Queue\Exception\InvalidCommandPayloadException;
+use Componenta\CQRS\Policy\Queue\ActorAwareCommandCodec;
+use Componenta\CQRS\Tests\Support\ActorCodecFixture;
 use Componenta\CQRS\Policy\Transport\ActorRepositoryInterface;
 use Componenta\Identity\IdentityInterface;
 use Componenta\Identity\Uuid;
@@ -153,34 +153,27 @@ function identityActorReference(IdentityInterface $actor): array
     ];
 }
 
-it('supports only ActorAware command objects and classes', function (): void {
-    $serializer = new ActorAwareJsonCommandSerializer(new PolicyTransportActorRepository(null));
+it('binds an actor-aware codec to one registered actor-aware command class', function (): void {
+    $repository = new PolicyTransportActorRepository(null);
+    $codec = new ActorAwareCommandCodec(PolicyTransportActorCommand::class, $repository);
 
-    expect($serializer)->toBeInstanceOf(CommandSerializerSupportInterface::class)
-        ->and($serializer->supportsCommand(new PolicyTransportActorCommand(new Guest(), 1)))->toBeTrue()
-        ->and($serializer->supportsCommand(PolicyTransportActorCommand::class))->toBeTrue()
-        ->and($serializer->supportsCommand(new PolicyTransportAnonymousCommand(1)))->toBeFalse()
-        ->and($serializer->supportsCommand(PolicyTransportAnonymousCommand::class))->toBeFalse();
-});
-
-it('rejects direct use for a command it does not own', function (): void {
-    $serializer = new ActorAwareJsonCommandSerializer(new PolicyTransportActorRepository(null));
-
-    expect(fn() => $serializer->serialize(new PolicyTransportAnonymousCommand(1)))
-        ->toThrow(TransportException::class, 'does not support command');
+    expect(fn () => new ActorAwareCommandCodec(PolicyTransportAnonymousCommand::class, $repository))
+        ->toThrow(InvalidArgumentException::class, 'ActorAwareInterface')
+        ->and(fn () => $codec->encode(new PolicyTransportAnonymousCommand(1)))
+        ->toThrow(InvalidCommandPayloadException::class, 'cannot encode');
 });
 
 it('writes a tagged identity reference and restores the current repository actor', function (): void {
     $producerActor = new PolicyTransportIdentityActor(1);
     $currentActor = new PolicyTransportIdentityActor(1);
     $repository = new PolicyTransportActorRepository($currentActor);
-    $serializer = new ActorAwareJsonCommandSerializer($repository);
+    $serializer = new ActorCodecFixture($repository);
 
-    $payload = $serializer->serialize(
+    $payload = $serializer->encode(
         new PolicyTransportActorCommand($producerActor, 42, ['one', 'two']),
     );
     $decoded = json_decode($payload, true, flags: JSON_THROW_ON_ERROR);
-    $restored = $serializer->deserialize($payload, PolicyTransportActorCommand::class);
+    $restored = $serializer->decode($payload, PolicyTransportActorCommand::class);
 
     expect($decoded)->toBe([
         '__componenta_cqrs' => 2,
@@ -197,11 +190,11 @@ it('writes a tagged identity reference and restores the current repository actor
 
 it('round-trips Guest without repository lookup', function (): void {
     $repository = new PolicyTransportActorRepository(null);
-    $serializer = new ActorAwareJsonCommandSerializer($repository);
+    $serializer = new ActorCodecFixture($repository);
 
-    $payload = $serializer->serialize(new PolicyTransportActorCommand(new Guest(), 42));
+    $payload = $serializer->encode(new PolicyTransportActorCommand(new Guest(), 42));
     $decoded = json_decode($payload, true, flags: JSON_THROW_ON_ERROR);
-    $restored = $serializer->deserialize($payload, PolicyTransportActorCommand::class);
+    $restored = $serializer->decode($payload, PolicyTransportActorCommand::class);
 
     expect($decoded['data']['actor'])->toBe(['type' => 'guest'])
         ->and($restored->actor)->toBeInstanceOf(Guest::class)
@@ -209,23 +202,23 @@ it('round-trips Guest without repository lookup', function (): void {
 });
 
 it('rejects application-specific actors so a higher-priority serializer can own them', function (): void {
-    $serializer = new ActorAwareJsonCommandSerializer(new PolicyTransportActorRepository(null));
+    $serializer = new ActorCodecFixture(new PolicyTransportActorRepository(null));
 
-    expect(fn() => $serializer->serialize(
+    expect(fn() => $serializer->encode(
         new PolicyTransportActorCommand(new stdClass(), 42),
-    ))->toThrow(TransportException::class, 'application-specific serializer');
+    ))->toThrow(InvalidCommandPayloadException::class, 'application-specific codec');
 });
 
 it('fails closed when an identity actor cannot be restored', function (): void {
     $actor = new PolicyTransportIdentityActor(1);
-    $serializer = new ActorAwareJsonCommandSerializer(new PolicyTransportActorRepository(null));
+    $serializer = new ActorCodecFixture(new PolicyTransportActorRepository(null));
 
-    expect(fn() => $serializer->deserialize(actorAwarePayload([
+    expect(fn() => $serializer->decode(actorAwarePayload([
         'actor' => identityActorReference($actor),
         'id' => 42,
         'tags' => [],
     ]), PolicyTransportActorCommand::class))
-        ->toThrow(TransportException::class, 'was not found');
+        ->toThrow(InvalidCommandPayloadException::class, 'was not found');
 });
 
 it('requires repository identity results to stay identifiable and match the requested UUID', function (
@@ -233,16 +226,16 @@ it('requires repository identity results to stay identifiable and match the requ
     string $message,
 ): void {
     $requested = new PolicyTransportIdentityActor(1);
-    $serializer = new ActorAwareJsonCommandSerializer(
+    $serializer = new ActorCodecFixture(
         new PolicyTransportActorRepository($repositoryActor),
     );
 
-    expect(fn() => $serializer->deserialize(actorAwarePayload([
+    expect(fn() => $serializer->decode(actorAwarePayload([
         'actor' => identityActorReference($requested),
         'id' => 42,
         'tags' => [],
     ]), PolicyTransportActorCommand::class))
-        ->toThrow(TransportException::class, $message);
+        ->toThrow(InvalidCommandPayloadException::class, $message);
 })->with([
     'non-identifiable result' => [new Guest(), 'non-identifiable actor'],
     'different identity' => [new PolicyTransportIdentityActor(2), 'different identity'],
@@ -250,37 +243,37 @@ it('requires repository identity results to stay identifiable and match the requ
 
 it('rejects a constructor that replaces the restored actor instance', function (): void {
     $actor = new PolicyTransportIdentityActor(1);
-    $serializer = new ActorAwareJsonCommandSerializer(
+    $serializer = new ActorCodecFixture(
         new PolicyTransportActorRepository($actor),
     );
 
-    expect(fn() => $serializer->deserialize(actorAwarePayload([
+    expect(fn() => $serializer->decode(actorAwarePayload([
         'actor' => identityActorReference($actor),
     ]), PolicyTransportActorReplacingCommand::class))
-        ->toThrow(TransportException::class, 'replaced the actor instance');
+        ->toThrow(InvalidCommandPayloadException::class, 'changed constructor-backed field "actor"');
 });
 
 it('rejects reconstruction that changes non-actor constructor-backed state', function (): void {
     $actor = new PolicyTransportIdentityActor(1);
-    $serializer = new ActorAwareJsonCommandSerializer(
+    $serializer = new ActorCodecFixture(
         new PolicyTransportActorRepository($actor),
     );
-    $payload = $serializer->serialize(new PolicyTransportMutatingCommand($actor, 1));
+    $payload = $serializer->encode(new PolicyTransportMutatingCommand($actor, 1));
 
-    expect(fn() => $serializer->deserialize($payload, PolicyTransportMutatingCommand::class))
-        ->toThrow(TransportException::class, 'changed constructor-backed field "id"');
+    expect(fn() => $serializer->decode($payload, PolicyTransportMutatingCommand::class))
+        ->toThrow(InvalidCommandPayloadException::class, 'changed constructor-backed field "id"');
 });
 
 it('rejects recursive arrays before unbounded recursion can exhaust the process', function (): void {
     $recursive = [];
     $recursive['self'] = &$recursive;
     $actor = new PolicyTransportIdentityActor(1);
-    $serializer = new ActorAwareJsonCommandSerializer(
+    $serializer = new ActorCodecFixture(
         new PolicyTransportActorRepository($actor),
     );
 
-    expect(fn() => $serializer->serialize(new PolicyTransportNestedArrayCommand($actor, $recursive)))
-        ->toThrow(TransportException::class, 'PHP reference');
+    expect(fn() => $serializer->encode(new PolicyTransportNestedArrayCommand($actor, $recursive)))
+        ->toThrow(InvalidCommandPayloadException::class, 'PHP reference');
 });
 
 it('rejects excessive payload nesting before command construction', function (): void {
@@ -292,15 +285,15 @@ it('rejects excessive payload nesting before command construction', function ():
     }
 
     PolicyTransportHydrationProbeCommand::$constructions = 0;
-    $serializer = new ActorAwareJsonCommandSerializer(
+    $serializer = new ActorCodecFixture(
         new PolicyTransportActorRepository($actor),
     );
 
-    expect(fn() => $serializer->deserialize(actorAwarePayload([
+    expect(fn() => $serializer->decode(actorAwarePayload([
         'actor' => identityActorReference($actor),
         'data' => $nested,
     ]), PolicyTransportHydrationProbeCommand::class))
-        ->toThrow(TransportException::class, 'maximum JSON nesting depth')
+        ->toThrow(InvalidCommandPayloadException::class, 'maximum JSON nesting depth')
         ->and(PolicyTransportHydrationProbeCommand::$constructions)->toBe(0);
 });
 
@@ -309,17 +302,17 @@ it('rejects malformed or obsolete actor-aware wire formats', function (
     string $message,
 ): void {
     $actor = new PolicyTransportIdentityActor(1);
-    $serializer = new ActorAwareJsonCommandSerializer(
+    $serializer = new ActorCodecFixture(
         new PolicyTransportActorRepository($actor),
     );
     $encoded = is_string($payload)
         ? $payload
         : json_encode($payload, JSON_THROW_ON_ERROR);
 
-    expect(fn() => $serializer->deserialize($encoded, PolicyTransportActorCommand::class))
-        ->toThrow(TransportException::class, $message);
+    expect(fn() => $serializer->decode($encoded, PolicyTransportActorCommand::class))
+        ->toThrow(InvalidCommandPayloadException::class, $message);
 })->with([
-    'invalid JSON' => ['{', 'Failed to deserialize command'],
+    'invalid JSON' => ['{', 'Failed to decode JSON'],
     'missing version envelope' => [[
         'actor' => ['type' => 'guest'],
         'id' => 42,
@@ -355,16 +348,16 @@ it('rejects malformed tagged actor references', function (
     mixed $actorReference,
     string $message,
 ): void {
-    $serializer = new ActorAwareJsonCommandSerializer(
+    $serializer = new ActorCodecFixture(
         new PolicyTransportActorRepository(new PolicyTransportIdentityActor(1)),
     );
 
-    expect(fn() => $serializer->deserialize(actorAwarePayload([
+    expect(fn() => $serializer->decode(actorAwarePayload([
         'actor' => $actorReference,
         'id' => 42,
         'tags' => [],
     ]), PolicyTransportActorCommand::class))
-        ->toThrow(TransportException::class, $message);
+        ->toThrow(InvalidCommandPayloadException::class, $message);
 })->with([
     'guest extra state' => [['type' => 'guest', 'id' => 1], 'Guest actor reference'],
     'identity misses uuid' => [['type' => 'identity'], 'Identity actor reference'],
@@ -381,31 +374,31 @@ it('rejects malformed tagged actor references', function (
 
 it('rejects executable and non-stored command shapes without invoking hooks', function (): void {
     $actor = new PolicyTransportIdentityActor(1);
-    $serializer = new ActorAwareJsonCommandSerializer(
+    $serializer = new ActorCodecFixture(
         new PolicyTransportActorRepository($actor),
     );
 
     PolicyTransportHookedPropertyCommand::$reads = 0;
 
-    expect(fn() => $serializer->serialize(
+    expect(fn() => $serializer->encode(
         new PolicyTransportHookedPropertyCommand($actor, 'input'),
-    ))->toThrow(TransportException::class, 'hooked or virtual property')
+    ))->toThrow(InvalidCommandPayloadException::class, 'hooked or virtual property')
         ->and(PolicyTransportHookedPropertyCommand::$reads)->toBe(0);
 
-    expect(fn() => $serializer->serialize(
+    expect(fn() => $serializer->encode(
         new PolicyTransportCallableCommand($actor, 'strlen'),
-    ))->toThrow(TransportException::class, 'executable callable constructor parameter');
+    ))->toThrow(InvalidCommandPayloadException::class, 'executable callable constructor parameter');
 
-    expect(fn() => $serializer->serialize(
+    expect(fn() => $serializer->encode(
         new PolicyTransportPrivateStateCommand($actor, 'secret'),
-    ))->toThrow(TransportException::class, 'to be public');
+    ))->toThrow(InvalidCommandPayloadException::class, 'to be public');
 });
 
 
 it('restores optional actor-aware command defaults without treating a missing actor or required field as optional', function (): void {
     $repository = new PolicyTransportActorRepository(null);
-    $serializer = new ActorAwareJsonCommandSerializer($repository);
-    $restored = $serializer->deserialize(actorAwarePayload([
+    $serializer = new ActorCodecFixture($repository);
+    $restored = $serializer->decode(actorAwarePayload([
         'actor' => ['type' => 'guest'],
         'id' => 42,
     ]), PolicyTransportActorCommand::class);
@@ -413,39 +406,51 @@ it('restores optional actor-aware command defaults without treating a missing ac
     expect($restored->actor)->toBeInstanceOf(Guest::class)
         ->and($restored->id)->toBe(42)
         ->and($restored->tags)->toBe([])
-        ->and(fn () => $serializer->deserialize(actorAwarePayload([
+        ->and(fn () => $serializer->decode(actorAwarePayload([
             'actor' => ['type' => 'guest'],
-        ]), PolicyTransportActorCommand::class))->toThrow(TransportException::class, "Missing required parameter 'id'")
-        ->and(fn () => $serializer->deserialize(actorAwarePayload([
+        ]), PolicyTransportActorCommand::class))->toThrow(InvalidCommandPayloadException::class, "Missing required parameter 'id'")
+        ->and(fn () => $serializer->decode(actorAwarePayload([
             'id' => 42,
-        ]), PolicyTransportActorCommand::class))->toThrow(TransportException::class, 'missing its actor reference')
+        ]), PolicyTransportActorCommand::class))->toThrow(InvalidCommandPayloadException::class, "Missing required parameter 'actor'")
         ->and($repository->requested)->toBe([]);
 });
 
 it('rejects unknown actor-aware command fields without consulting the actor repository', function (): void {
     $actor = new PolicyTransportIdentityActor(1);
     $repository = new PolicyTransportActorRepository($actor);
-    $serializer = new ActorAwareJsonCommandSerializer($repository);
+    $serializer = new ActorCodecFixture($repository);
 
-    expect(fn () => $serializer->deserialize(actorAwarePayload([
+    expect(fn () => $serializer->decode(actorAwarePayload([
         'actor' => identityActorReference($actor),
         'id' => 42,
         'administrator' => true,
-    ]), PolicyTransportActorCommand::class))->toThrow(TransportException::class, 'unknown field(s): administrator')
+    ]), PolicyTransportActorCommand::class))->toThrow(InvalidCommandPayloadException::class, 'unknown field(s): administrator')
         ->and($repository->requested)->toBe([]);
 });
 
 it('rejects out-of-range numeric state before actor resolution', function (): void {
     $actor = new PolicyTransportIdentityActor(1);
     $repository = new PolicyTransportActorRepository($actor);
-    $serializer = new ActorAwareJsonCommandSerializer($repository);
+    $serializer = new ActorCodecFixture($repository);
     $payload = sprintf(
         '{"__componenta_cqrs":2,"data":{"actor":{"type":"identity","uuid":"%s"},"id":%s}}',
         $actor->uuid->toString(),
         (string) PHP_INT_MAX . '0',
     );
 
-    expect(fn () => $serializer->deserialize($payload, PolicyTransportActorCommand::class))
-        ->toThrow(TransportException::class, 'integer outside the PHP integer range')
+    expect(fn () => $serializer->decode($payload, PolicyTransportActorCommand::class))
+        ->toThrow(InvalidCommandPayloadException::class, 'integer outside the PHP integer range')
+        ->and($repository->requested)->toBe([]);
+});
+
+it('validates ordinary command fields before consulting the actor repository', function (): void {
+    $actor = new PolicyTransportIdentityActor(1);
+    $repository = new PolicyTransportActorRepository($actor);
+    $codec = new ActorAwareCommandCodec(PolicyTransportActorCommand::class, $repository);
+
+    expect(fn () => $codec->decode(actorAwarePayload([
+        'actor' => identityActorReference($actor),
+        'id' => '42',
+    ])))->toThrow(InvalidCommandPayloadException::class, 'must match int; string given')
         ->and($repository->requested)->toBe([]);
 });

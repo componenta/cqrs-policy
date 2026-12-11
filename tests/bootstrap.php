@@ -10,7 +10,6 @@ if (is_file($package . '/vendor/autoload.php')) {
 }
 $loader->addPsr4('Componenta\\CQRS\\', dirname(__DIR__) . '/src', true);
 $loader->addPsr4('Componenta\\CQRS\\Tests\\', __DIR__, true);
-$loader->addPsr4('Componenta\\CQRS\\', dirname(__DIR__, 2) . '/cqrs-transport/src', true);
 
 if (!is_file(dirname(__DIR__) . '/vendor/autoload.php')) {
     $loader->setPsr4('Componenta\\Policy\\', dirname(__DIR__, 2) . '/policy/src');

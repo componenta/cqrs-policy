@@ -2,8 +2,8 @@
 
 declare(strict_types=1);
 
-use Componenta\CQRS\Command\Transport\TransportException;
-use Componenta\CQRS\Policy\Transport\ActorAwareJsonCommandSerializer;
+use Componenta\CQRS\Queue\Exception\InvalidCommandPayloadException;
+use Componenta\CQRS\Tests\Support\ActorCodecFixture;
 use Componenta\CQRS\Policy\Transport\ActorRepositoryInterface;
 use Componenta\Identity\UuidInterface;
 use Componenta\Policy\Actor\ActorAwareInterface;
@@ -53,14 +53,14 @@ final readonly class ActorAwareDynamicStateRepository implements ActorRepository
 it('rejects dynamic actor-aware command state instead of silently dropping it', function (): void {
     $command = new ActorAwareDynamicStateCommand(new Guest(), 1);
     $command->runtimeState = 'producer-only';
-    $serializer = new ActorAwareJsonCommandSerializer(new ActorAwareDynamicStateRepository());
+    $serializer = new ActorCodecFixture(new ActorAwareDynamicStateRepository());
 
-    expect(fn() => $serializer->serialize($command))
-        ->toThrow(TransportException::class, 'unsupported dynamic property(s): runtimeState');
+    expect(fn() => $serializer->encode($command))
+        ->toThrow(InvalidCommandPayloadException::class, 'unsupported dynamic property(s): runtimeState');
 });
 
 it('rejects dynamic state created while reconstructing an actor-aware command', function (): void {
-    $serializer = new ActorAwareJsonCommandSerializer(new ActorAwareDynamicStateRepository());
+    $serializer = new ActorCodecFixture(new ActorAwareDynamicStateRepository());
     $payload = json_encode([
         '__componenta_cqrs' => 2,
         'data' => [
@@ -69,19 +69,19 @@ it('rejects dynamic state created while reconstructing an actor-aware command', 
         ],
     ], JSON_THROW_ON_ERROR);
 
-    expect(fn() => $serializer->deserialize(
+    expect(fn() => $serializer->decode(
         $payload,
         ActorAwareDynamicHydrationCommand::class,
-    ))->toThrow(TransportException::class, 'unsupported dynamic property(s): runtimeState');
+    ))->toThrow(InvalidCommandPayloadException::class, 'unsupported dynamic property(s): runtimeState');
 });
 
 it('rejects inherited private actor-aware state on serialization and reconstruction', function (): void {
-    $serializer = new ActorAwareJsonCommandSerializer(new ActorAwareDynamicStateRepository());
+    $serializer = new ActorCodecFixture(new ActorAwareDynamicStateRepository());
 
-    expect(fn() => $serializer->serialize(
+    expect(fn() => $serializer->encode(
         new ActorAwareInheritedPrivateStateCommand(new Guest(), 1),
-    ))->toThrow(TransportException::class, 'inherited private property')
-        ->and(fn() => $serializer->deserialize(
+    ))->toThrow(InvalidCommandPayloadException::class, 'inherited private property')
+        ->and(fn() => $serializer->decode(
             json_encode([
                 '__componenta_cqrs' => 2,
                 'data' => [
@@ -90,5 +90,5 @@ it('rejects inherited private actor-aware state on serialization and reconstruct
                 ],
             ], JSON_THROW_ON_ERROR),
             ActorAwareInheritedPrivateStateCommand::class,
-        ))->toThrow(TransportException::class, 'inherited private property');
+        ))->toThrow(InvalidCommandPayloadException::class, 'inherited private property');
 });

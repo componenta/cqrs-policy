@@ -17,19 +17,7 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
-        include:
-          - php: '8.4'
-            cqrs: '4.0.0'
-            transport: '5.0.0'
-            policy: '3.0.0'
-          - php: '8.5'
-            cqrs: '4.0.0'
-            transport: '5.0.0'
-            policy: '3.0.0'
-          - php: '8.5.13'
-            cqrs: '5.0.0'
-            transport: '5.1.0'
-            policy: '4.0.0'
+        php: ['8.5.13', '8.5']
     steps:
       - uses: actions/checkout@v7
       - uses: shivammathur/setup-php@v2
@@ -40,11 +28,6 @@ jobs:
       - name: Configure Composer authentication
         run: composer config --global github-oauth.github.com "${{ github.token }}"
       - run: composer validate --strict
-      - name: Select dependency versions
-        shell: bash
-        run: |
-          composer require --no-update "componenta/cqrs:${{ matrix.cqrs }}" "componenta/policy:${{ matrix.policy }}"
-          composer require --dev --no-update "componenta/cqrs-transport:${{ matrix.transport }}"
       - name: Install dependency matrix
         shell: bash
         env:
@@ -65,14 +48,25 @@ jobs:
       - run: composer test
       - run: composer analyse
 
-  verify-core-without-transport:
+  verify-core:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        php: ['8.4', '8.5']
+        include:
+          - php: '8.4'
+            cqrs: '4.0.0'
+            policy: '3.0.0'
+          - php: '8.5'
+            cqrs: '4.0.0'
+            policy: '3.0.0'
+          - php: '8.5.13'
+            cqrs: '5.0.0'
+            policy: '4.0.0'
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
@@ -81,56 +75,31 @@ jobs:
       - name: Configure Composer authentication
         run: composer config --global github-oauth.github.com "${{ github.token }}"
       - run: composer validate --strict
-      - name: Remove development-only dependencies from core verification manifest
-        run: composer remove --dev --no-update componenta/cqrs-transport pestphp/pest phpstan/phpstan
-      - name: Install production dependencies only
+      - name: Select the independent core graph
         shell: bash
-        env:
-          COMPOSER_MAX_PARALLEL_HTTP: 2
-        run: composer update --no-dev --with-all-dependencies --no-interaction --prefer-dist --no-progress
-      - name: Verify core provider loads without transport
+        run: |
+          composer remove --dev --no-update componenta/cqrs-queue
+          composer require --no-update "componenta/cqrs:${{ matrix.cqrs }}" "componenta/policy:${{ matrix.policy }}"
+          composer update --with-all-dependencies --no-interaction --prefer-dist --no-progress
+      - run: composer test -- --exclude-group=queue
+      - run: composer install --no-dev --no-interaction --prefer-dist --no-progress
+      - run: composer check-platform-reqs --no-dev
+      - name: Verify the synchronous policy provider
         shell: bash
         run: |
           php -r '
           require "vendor/autoload.php";
-          $config = (new Componenta\CQRS\Policy\ConfigProvider())();
-          if (!is_array($config)) {
+          if (!is_array((new Componenta\CQRS\Policy\ConfigProvider())())) {
               throw new RuntimeException("Policy ConfigProvider did not return configuration.");
           }
-          if (interface_exists(Componenta\CQRS\Command\Transport\CommandSerializerInterface::class, false)) {
-              throw new RuntimeException("Optional transport was loaded into the core-only install.");
+          if (interface_exists(Componenta\CQRS\Queue\CommandCodecInterface::class)) {
+              throw new RuntimeException("The independent policy graph contains CQRS Queue.");
           }
           '
 
-  verify-core-with-older-transport:
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        php: ['8.4', '8.5']
-    steps:
-      - uses: actions/checkout@v7
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: ${{ matrix.php }}
-          coverage: none
-          tools: composer:v2
-      - name: Configure Composer authentication
-        run: composer config --global github-oauth.github.com "${{ github.token }}"
-      - run: composer validate --strict
-      - name: Select older optional transport
-        run: composer require --dev --no-update componenta/cqrs-transport:3.0.0
-      - name: Reject an incompatible transport dependency graph
-        shell: bash
-        run: |
-          if composer update --with-all-dependencies --no-interaction --prefer-dist --no-progress; then
-            echo 'Composer accepted an incompatible transport generation.' >&2
-            exit 1
-          fi
-
   publish:
     if: github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release v')
-    needs: [verify, verify-core-without-transport, verify-core-with-older-transport]
+    needs: [verify, verify-core]
     runs-on: ubuntu-latest
     permissions:
       contents: write

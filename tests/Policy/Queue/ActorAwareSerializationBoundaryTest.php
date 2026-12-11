@@ -2,21 +2,15 @@
 
 declare(strict_types=1);
 
-use Componenta\CQRS\Command\Metadata\ReflectionCommandMetadataProvider;
 use Componenta\CQRS\Command\Middleware\OperationHandlerInterface;
-use Componenta\CQRS\Command\Middleware\TransportMiddleware;
 use Componenta\CQRS\Command\Operation;
-use Componenta\CQRS\Command\Transport\JsonOperationContextSerializer;
-use Componenta\CQRS\Command\Transport\TransportException;
-use Componenta\CQRS\Command\Transport\TransportInterface;
-use Componenta\CQRS\Command\Transport\TransportRegistry;
-use Componenta\CQRS\Policy\Transport\ActorAwareJsonCommandSerializer;
+use Componenta\CQRS\Queue\Exception\InvalidCommandPayloadException;
+use Componenta\Queue\PublisherInterface;
+use Componenta\CQRS\Tests\Support\ActorCodecFixture;
 use Componenta\CQRS\Policy\Transport\ActorRepositoryInterface;
-use Componenta\CQRS\Transport\Attribute\Async;
 use Componenta\Policy\Actor\ActorAwareInterface;
 use Componenta\Policy\Actor\Guest;
 
-#[Async]
 final readonly class ActorSerializationPrivateConstructorCommand implements ActorAwareInterface
 {
     private function __construct(public object $actor, public int $id)
@@ -29,7 +23,6 @@ final readonly class ActorSerializationPrivateConstructorCommand implements Acto
     }
 }
 
-#[Async]
 final readonly class ActorSerializationConvertedStateCommand implements ActorAwareInterface
 {
     public string $id;
@@ -41,22 +34,15 @@ final readonly class ActorSerializationConvertedStateCommand implements ActorAwa
 }
 
 it('rejects unrestorable constructor state before sending actor-aware commands', function (Closure $command, string $error): void {
-    $transport = $this->createMock(TransportInterface::class);
-    $transport->expects($this->never())->method('send');
+    $publisher = $this->createMock(PublisherInterface::class);
+    $publisher->expects($this->never())->method('publish');
     $handler = $this->createMock(OperationHandlerInterface::class);
     $handler->expects($this->never())->method('handle');
-    $registry = new TransportRegistry();
-    $registry->register('default', $transport);
-    $middleware = new TransportMiddleware(
-        $registry,
-        new ActorAwareJsonCommandSerializer($this->createStub(ActorRepositoryInterface::class)),
-        new ReflectionCommandMetadataProvider(),
-        new JsonOperationContextSerializer(),
-    );
     $operation = Operation::create($command());
+    $middleware = (new ActorCodecFixture($this->createStub(ActorRepositoryInterface::class)))->enqueue($operation->command, $publisher);
 
     expect(fn () => $middleware->execute($operation, $handler))
-        ->toThrow(TransportException::class, $error);
+        ->toThrow(InvalidCommandPayloadException::class, $error);
 })->with([
     'private constructor' => [
         static fn () => ActorSerializationPrivateConstructorCommand::create(),
@@ -84,15 +70,15 @@ it('serializes a typed actor without constructing the command or querying the re
     $command = new ActorSerializationConstructionProbe(new Guest(), 7);
     $repository = $this->createMock(ActorRepositoryInterface::class);
     $repository->expects($this->never())->method('findByUuid');
-    $serializer = new ActorAwareJsonCommandSerializer($repository);
+    $serializer = new ActorCodecFixture($repository);
 
-    $payload = $serializer->serialize($command);
+    $payload = $serializer->encode($command);
 
     expect(ActorSerializationConstructionProbe::$constructions)->toBe(1)
         ->and(json_decode($payload, true, flags: JSON_THROW_ON_ERROR))
         ->toBe(['__componenta_cqrs' => 2, 'data' => ['actor' => ['type' => 'guest'], 'id' => 7]]);
 
-    $restored = $serializer->deserialize($payload, ActorSerializationConstructionProbe::class);
+    $restored = $serializer->decode($payload, ActorSerializationConstructionProbe::class);
 
     expect($restored)->toBeInstanceOf(ActorSerializationConstructionProbe::class)
         ->and($restored->actor)->toBeInstanceOf(Guest::class)

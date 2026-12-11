@@ -3,24 +3,19 @@
 declare(strict_types=1);
 
 use Componenta\CQRS\Command\CommandBus;
-use Componenta\CQRS\Command\Metadata\ReflectionCommandMetadataProvider;
 use Componenta\CQRS\Command\Middleware\OperationHandlerInterface;
-use Componenta\CQRS\Command\Middleware\TransportMiddleware;
 use Componenta\CQRS\Command\OperationInterface;
-use Componenta\CQRS\Policy\Transport\ActorAwareJsonCommandSerializer;
+use Componenta\CQRS\Tests\Support\ActorCodecFixture;
 use Componenta\CQRS\Policy\Transport\ActorRepositoryInterface;
 use Componenta\Identity\UuidInterface;
 use Componenta\Policy\Actor\ActorAwareInterface;
 use Componenta\Policy\Actor\Guest;
-use Componenta\CQRS\Command\Transport\JsonOperationContextSerializer;
-use Componenta\CQRS\Command\Transport\TransportException;
-use Componenta\CQRS\Command\Transport\TransportInterface;
-use Componenta\CQRS\Command\Transport\TransportRegistry;
-use Componenta\CQRS\Transport\Attribute\Async;
+use Componenta\CQRS\Queue\Exception\InvalidCommandPayloadException;
+use Componenta\Queue\PublisherInterface;
 
-function actorAppendStateSerializer(): ActorAwareJsonCommandSerializer
+function actorAppendStateSerializer(): ActorCodecFixture
 {
-    return new ActorAwareJsonCommandSerializer(new class () implements ActorRepositoryInterface {
+    return new ActorCodecFixture(new class () implements ActorRepositoryInterface {
         public function findByUuid(UuidInterface $uuid): ?object
         {
             throw new LogicException('A Guest must not require actor lookup.');
@@ -28,7 +23,6 @@ function actorAppendStateSerializer(): ActorAwareJsonCommandSerializer
     });
 }
 
-#[Async]
 final readonly class ActorAppendStateCommand implements ActorAwareInterface
 {
     public function __construct(public object $actor, public array $data)
@@ -39,10 +33,8 @@ final readonly class ActorAppendStateCommand implements ActorAwareInterface
 it('rejects lost array append state before sending or executing an actor-aware JSON command', function (array $values, int $removed, int $next): void {
     unset($values[$removed]);
     $command = new ActorAppendStateCommand(new Guest(), ['items' => $values]);
-    $transport = $this->createMock(TransportInterface::class);
-    $transport->expects($this->never())->method('send');
-    $registry = new TransportRegistry();
-    $registry->register('default', $transport);
+    $publisher = $this->createMock(PublisherInterface::class);
+    $publisher->expects($this->never())->method('publish');
     $terminal = new class () implements OperationHandlerInterface {
         public int $calls = 0;
 
@@ -52,15 +44,10 @@ it('rejects lost array append state before sending or executing an actor-aware J
             return $operation;
         }
     };
-    $bus = new CommandBus($terminal, [new TransportMiddleware(
-        $registry,
-        actorAppendStateSerializer(),
-        new ReflectionCommandMetadataProvider(),
-        new JsonOperationContextSerializer(),
-    )]);
+    $bus = new CommandBus($terminal, [(actorAppendStateSerializer())->enqueue($command, $publisher)]);
 
     expect(fn () => $bus->dispatch($command))
-        ->toThrow(TransportException::class, 'JSON encoding changed command state');
+        ->toThrow(InvalidCommandPayloadException::class, 'JSON encoding changed command state');
     expect($terminal->calls)->toBe(0);
     $unchanged = $command->data['items'];
     $unchanged[] = 'next';
@@ -75,7 +62,7 @@ it('rejects lost array append state before sending or executing an actor-aware J
 it('preserves representable array append behaviour in actor-aware JSON commands', function (array $values, int $next): void {
     $serializer = actorAppendStateSerializer();
     $command = new ActorAppendStateCommand(new Guest(), ['items' => $values]);
-    $restored = $serializer->deserialize($serializer->serialize($command), $command::class);
+    $restored = $serializer->decode($serializer->encode($command), $command::class);
     expect($restored->data)->toBe(['items' => $values]);
     $original = $command->data['items'];
     $received = $restored->data['items'];
@@ -93,7 +80,7 @@ it('preserves representable array append behaviour in actor-aware JSON commands'
 it('preserves an occupied maximum index in an actor-aware command without probing past the array limit', function (): void {
     $serializer = actorAppendStateSerializer();
     $command = new ActorAppendStateCommand(new Guest(), [PHP_INT_MAX => 'kept']);
-    $restored = $serializer->deserialize($serializer->serialize($command), $command::class);
+    $restored = $serializer->decode($serializer->encode($command), $command::class);
     expect($restored->data)->toBe([PHP_INT_MAX => 'kept']);
     expect(static function () use ($restored): void {
         $values = $restored->data;
@@ -113,6 +100,6 @@ final class ActorReconstructedAppendStateCommand implements ActorAwareInterface
 it('rejects actor-aware command reconstruction that changes only the next array index', function (): void {
     $payload = '{"__componenta_cqrs":2,"data":{"actor":{"type":"guest"},"data":["kept"]}}';
 
-    expect(fn () => (actorAppendStateSerializer())->deserialize($payload, ActorReconstructedAppendStateCommand::class))
-        ->toThrow(TransportException::class, 'changed constructor-backed field');
+    expect(fn () => (actorAppendStateSerializer())->decode($payload, ActorReconstructedAppendStateCommand::class))
+        ->toThrow(InvalidCommandPayloadException::class, 'changed constructor-backed field');
 });

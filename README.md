@@ -46,7 +46,7 @@ The core package exposes:
 - `Componenta\CQRS\Command\Middleware\PolicyMiddleware`
 - `Componenta\CQRS\Query\Middleware\PolicyMiddleware`
 
-The core policy integration does not require `componenta/cqrs-transport`. It may coexist with an older transport version when actor-aware transport integration is not registered.
+The synchronous policy integration is self-contained. Install `componenta/cqrs-queue` when registering actor-aware queued commands.
 
 ## CQRS actors
 
@@ -90,91 +90,45 @@ final readonly class GetMyOrders implements ActorAwareInterface
 
 ## Asynchronous actor-aware commands
 
-Actor-aware transport integration requires `componenta/cqrs-transport` 5.0 or newer. Use 5.1 or newer with CQRS 5. Enable the integration explicitly.
+Install `componenta/cqrs-queue` 1.1 or later for queued commands. Register each
+command with its own message type, destination and codec. The class to restore
+comes from the trusted registration.
 
 ```php
-return [
-    new Componenta\CQRS\ConfigProvider(),
-    new Componenta\Policy\ConfigProvider(),
-    new Componenta\CQRS\Policy\ConfigProvider(),
-    new Componenta\CQRS\Transport\ConfigProvider(),
-    new Componenta\CQRS\Policy\Transport\ConfigProvider(),
-];
+use Componenta\CQRS\Policy\Queue\ActorAwareCommandCodec;
+use Componenta\CQRS\Queue\CommandRegistration;
+use Componenta\CQRS\Queue\ContextHeaders;
+use Componenta\Queue\MessageType;
+
+$registration = new CommandRegistration(
+    PublishArticle::class,
+    new MessageType('article.publish', 1),
+    'articles',
+    new ActorAwareCommandCodec(PublishArticle::class, $actorRepository),
+    new ContextHeaders(['trace_id' => 'trace']),
+);
 ```
 
-The version requirement belongs to this optional provider, not the core package. Registering the transport integration with a transport version that lacks the composite serializer API fails immediately with a clear configuration error.
+The repository implements `Componenta\CQRS\Policy\Transport\ActorRepositoryInterface`.
+It returns the current actor for an identity UUID. Compose the registration with
+`EnqueueMiddleware` for publishers and `QueueCommandHandler` for the worker. Place
+`PolicyMiddleware` in the worker's command pipeline so the restored actor is
+evaluated for the current action. Middleware order can also authorize before
+publication where the application requires it.
 
-Bind an application implementation of:
+An actor-aware command implements `ActorAwareInterface` and exposes a public
+stored constructor-backed `actor` field. Guest is encoded as `{"type":"guest"}`
+and restored without repository access. Identity actors are encoded as
+`{"type":"identity","uuid":"…"}`. Restoration verifies the repository result's
+identity and checks that the command retains the exact restored actor object.
+The ordinary command state goes through the shared JSON codec and its lossless
+constructor reconstruction checks. An application can register a custom
+`CommandCodecInterface` for other actor or command formats.
 
-```php
-Componenta\CQRS\Policy\Transport\ActorRepositoryInterface
-```
-
-The integration installs an ordered `CompositeCommandSerializer`:
-
-```text
-ActorAwareJsonCommandSerializer
-JsonCommandSerializer
-```
-
-The actor-aware serializer implements both `CommandSerializerInterface` and `CommandSerializerSupportInterface` and owns only `ActorAwareInterface` command types. It contains no fallback logic of its own. Ordinary commands reach the broad JSON serializer through the composite.
-
-Composite support must be stable for the command class: a serializer must make the same support decision for an instance and for that instance's class name, because deserialization has no command instance yet. The composite verifies this invariant when serializing. Support predicates must therefore be deterministic, side-effect free, and independent of actor value or other per-instance state.
-
-If the same command class can carry a standard actor in one instance and an application-specific actor in another, a custom serializer cannot claim only the latter instance. It must own that entire command class and understand every wire variant it accepts, or the application should use distinct command types.
-
-Applications that need another command or actor wire format register their own serializer ahead of the actor-aware serializer in an application-owned composite. A serializer failure is final; selection never falls through after malformed payload, missing actor, or another validation error.
-
-### Standard actor references
-
-The standard actor-aware serializer supports two actor forms:
-
-```json
-{"type":"guest"}
-```
-
-for `Componenta\Policy\Actor\Guest`, and:
-
-```json
-{"type":"identity","uuid":"00000000-0000-7000-8000-000000000001"}
-```
-
-for actors implementing `Componenta\Identity\IdentityInterface`.
-
-An actor-aware command uses one current versioned wire contract:
-
-```json
-{
-  "__componenta_cqrs": 2,
-  "data": {
-    "actor": {
-      "type": "identity",
-      "uuid": "00000000-0000-7000-8000-000000000001"
-    },
-    "postId": 42
-  }
-}
-```
-
-UUID-only actor references and unversioned actor-aware payloads are not accepted.
-
-Serialization semantics:
-
-- `Guest` is restored as a fresh stateless Guest without repository access;
-- an `IdentityInterface` actor is stored by UUID and restored through `ActorRepositoryInterface`;
-- an identity repository result must implement `IdentityInterface` and retain the requested UUID;
-- the restored command must retain the exact actor instance produced by restoration;
-- constructor reconstruction must not change other serialized command state;
-- JSON integer and float are distinct wire types; floats preserve fractional form and signed zero, a JSON integer is not accepted for a `float` constructor field, and integer tokens outside the PHP integer range are rejected instead of being coerced to float;
-- after encoding, the serializer decodes its own envelope and rejects any state changed by PHP JSON precision settings;
-- recursive/excessively deep arrays, unknown fields, executable callables, hooked/virtual properties, private state including inherited private state, internal PHP classes or ancestors other than `stdClass`, dynamic properties, and unsupported actor kinds fail closed;
-- dynamic runtime state and PHP references in command properties or array elements are rejected both before serialization and after command reconstruction;
-- arrays whose internal pointer or next integer append index would change through JSON are rejected, including after reconstruction; validation leaves the original arrays unchanged;
-- non-actor payload values and nesting are validated before command construction.
-
-The actor UUID is a persistence reference, not an authentication credential. The standard integration assumes queued payloads originate from trusted producers and are protected against unauthorized modification. If that assumption does not hold, integrity protection must cover the complete envelope/payload rather than only the actor reference.
-
-The command worker and envelope remain generic and policy-agnostic: deserialization returns a complete command before the existing command bus and policy middleware run.
+The actor UUID is a persistence reference. Use a protected queue and keep the
+authorization middleware active on consumption. See the [CQRS Queue migration
+guide](https://github.com/componenta/cqrs-queue#retry-failure-and-migration)
+to move existing producers and drain their former destinations.
 
 ## Middleware placement
 
@@ -184,14 +138,14 @@ Placing command policy outside infrastructure side effects is a common choice wh
 
 ```text
 PolicyMiddleware
-  TransportMiddleware
+  EnqueueMiddleware
     handler
 ```
 
 authorizes before enqueue, while:
 
 ```text
-TransportMiddleware
+EnqueueMiddleware
   PolicyMiddleware
     handler
 ```
@@ -200,4 +154,4 @@ queues first and performs policy evaluation only when the command later reaches 
 
 The same principle applies to events, locking, retry, and transactions. Their placement changes behavior and must be selected deliberately by application configuration.
 
-`ATTR_SKIP_POLICY` remains a trusted application-controlled dispatch flag and is never transported by the standard operation-context serializer.
+`ATTR_SKIP_POLICY` remains a trusted application-controlled dispatch flag and is never transported by the Queue context allowlist.

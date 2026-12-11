@@ -2,16 +2,16 @@
 
 declare(strict_types=1);
 
-use Componenta\CQRS\Command\Transport\TransportException;
-use Componenta\CQRS\Policy\Transport\ActorAwareJsonCommandSerializer;
+use Componenta\CQRS\Queue\Exception\InvalidCommandPayloadException;
+use Componenta\CQRS\Tests\Support\ActorCodecFixture;
 use Componenta\CQRS\Policy\Transport\ActorRepositoryInterface;
 use Componenta\Identity\UuidInterface;
 use Componenta\Policy\Actor\ActorAwareInterface;
 use Componenta\Policy\Actor\Guest;
 
-function actorPointerSerializer(): ActorAwareJsonCommandSerializer
+function actorPointerSerializer(): ActorCodecFixture
 {
-    return new ActorAwareJsonCommandSerializer(new class () implements ActorRepositoryInterface {
+    return new ActorCodecFixture(new class () implements ActorRepositoryInterface {
         public function findByUuid(UuidInterface $uuid): ?object
         {
             throw new LogicException('Guest requires no repository lookup.');
@@ -33,8 +33,8 @@ it('rejects actor-aware command array pointer loss without changing the source',
     }
     $command = new ActorPointerStateCommand(new Guest(), $nested ? ['items' => $values] : $values);
 
-    expect(fn () => actorPointerSerializer()->serialize($command))
-        ->toThrow(TransportException::class, 'JSON encoding changed command state');
+    expect(fn () => actorPointerSerializer()->encode($command))
+        ->toThrow(InvalidCommandPayloadException::class, 'JSON encoding changed command state');
     $unchanged = $nested ? $command->data['items'] : $command->data;
     expect(key($unchanged))->toBe($steps === 1 ? 'second' : null)
         ->and(current($unchanged))->toBe($steps === 1 ? 'b' : false);
@@ -51,14 +51,14 @@ final class ActorPointerChangingConstructorCommand implements ActorAwareInterfac
 it('rejects actor-aware reconstruction that changes only the array pointer', function (): void {
     $payload = '{"__componenta_cqrs":2,"data":{"actor":{"type":"guest"},"data":["a","b"]}}';
 
-    expect(fn () => actorPointerSerializer()->deserialize($payload, ActorPointerChangingConstructorCommand::class))
-        ->toThrow(TransportException::class, 'changed constructor-backed field');
+    expect(fn () => actorPointerSerializer()->decode($payload, ActorPointerChangingConstructorCommand::class))
+        ->toThrow(InvalidCommandPayloadException::class, 'changed constructor-backed field');
 });
 
 it('round trips actor-aware commands with portable array pointer state', function (array $data): void {
     $serializer = actorPointerSerializer();
     $command = new ActorPointerStateCommand(new Guest(), $data);
-    $restored = $serializer->deserialize($serializer->serialize($command), $command::class);
+    $restored = $serializer->decode($serializer->encode($command), $command::class);
 
     expect($restored)->toBeInstanceOf(ActorPointerStateCommand::class)
         ->and($restored->data)->toBe($data)
