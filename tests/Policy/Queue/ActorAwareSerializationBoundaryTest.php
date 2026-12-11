@@ -7,7 +7,7 @@ use Componenta\CQRS\Command\Operation;
 use Componenta\CQRS\Queue\Exception\InvalidCommandPayloadException;
 use Componenta\Queue\PublisherInterface;
 use Componenta\CQRS\Tests\Support\ActorCodecFixture;
-use Componenta\CQRS\Policy\Transport\ActorRepositoryInterface;
+use Componenta\Identity\IdentityProviderInterface;
 use Componenta\Policy\Actor\ActorAwareInterface;
 use Componenta\Policy\Actor\Guest;
 
@@ -39,7 +39,7 @@ it('rejects unrestorable constructor state before sending actor-aware commands',
     $handler = $this->createMock(OperationHandlerInterface::class);
     $handler->expects($this->never())->method('handle');
     $operation = Operation::create($command());
-    $middleware = (new ActorCodecFixture($this->createStub(ActorRepositoryInterface::class)))->enqueue($operation->command, $publisher);
+    $middleware = (new ActorCodecFixture($this->createStub(IdentityProviderInterface::class)))->enqueue($operation->command, $publisher);
 
     expect(fn () => $middleware->execute($operation, $handler))
         ->toThrow(InvalidCommandPayloadException::class, $error);
@@ -68,7 +68,7 @@ final class ActorSerializationConstructionProbe implements ActorAwareInterface
 it('serializes a typed actor without constructing the command or querying the repository', function (): void {
     ActorSerializationConstructionProbe::$constructions = 0;
     $command = new ActorSerializationConstructionProbe(new Guest(), 7);
-    $repository = $this->createMock(ActorRepositoryInterface::class);
+    $repository = $this->createMock(IdentityProviderInterface::class);
     $repository->expects($this->never())->method('findByUuid');
     $serializer = new ActorCodecFixture($repository);
 

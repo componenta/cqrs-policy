@@ -8,7 +8,7 @@ use Componenta\CQRS\Command\OperationInterface;
 use Componenta\CQRS\Queue\Exception\InvalidCommandPayloadException;
 use Componenta\Queue\PublisherInterface;
 use Componenta\CQRS\Tests\Support\ActorCodecFixture;
-use Componenta\CQRS\Policy\Transport\ActorRepositoryInterface;
+use Componenta\Identity\IdentityProviderInterface;
 use Componenta\Policy\Actor\ActorAwareInterface;
 use Componenta\Policy\Actor\Guest;
 
@@ -27,7 +27,7 @@ it('rejects actor-aware PHP references before sending or executing the command',
     $command = $create();
     $publisher = $this->createMock(PublisherInterface::class);
     $publisher->expects($this->never())->method('publish');
-    $actors = $this->createMock(ActorRepositoryInterface::class);
+    $actors = $this->createMock(IdentityProviderInterface::class);
     $actors->expects($this->never())->method('findByUuid');
     $terminal = new class () implements OperationHandlerInterface {
         public int $calls = 0;
@@ -73,7 +73,7 @@ final class ActorHydratedReferenceArrayCommand implements ActorAwareInterface
 }
 
 it('rejects actor-aware reconstruction that introduces PHP references', function (string $class, array $data): void {
-    $actors = $this->createMock(ActorRepositoryInterface::class);
+    $actors = $this->createMock(IdentityProviderInterface::class);
     $actors->expects($this->never())->method('findByUuid');
     $serializer = new ActorCodecFixture($actors);
     $payload = json_encode([
@@ -90,7 +90,7 @@ it('rejects actor-aware reconstruction that introduces PHP references', function
 
 
 it('preserves ordinary actor-aware values and an independent reconstructed Guest', function (): void {
-    $actors = $this->createMock(ActorRepositoryInterface::class);
+    $actors = $this->createMock(IdentityProviderInterface::class);
     $actors->expects($this->never())->method('findByUuid');
     $serializer = new ActorCodecFixture($actors);
     $sharedValue = ['value' => 1];

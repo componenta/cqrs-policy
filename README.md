@@ -104,23 +104,24 @@ $registration = new CommandRegistration(
     PublishArticle::class,
     new MessageType('article.publish', 1),
     'articles',
-    new ActorAwareCommandCodec(PublishArticle::class, $actorRepository),
+    new ActorAwareCommandCodec(PublishArticle::class, $actorProvider),
     new ContextHeaders(['trace_id' => 'trace']),
 );
 ```
 
-The repository implements `Componenta\CQRS\Policy\Transport\ActorRepositoryInterface`.
-It returns the current actor for an identity UUID. Compose the registration with
-`EnqueueMiddleware` for publishers and `QueueCommandHandler` for the worker. Place
-`PolicyMiddleware` in the worker's command pipeline so the restored actor is
-evaluated for the current action. Middleware order can also authorize before
-publication where the application requires it.
+The provider implements `Componenta\Identity\IdentityProviderInterface`.
+Its `findByUuid()` method returns the current identity or `null`. Compose the
+registration with `EnqueueMiddleware` for publishers and `QueueCommandHandler`
+for the worker. Place `PolicyMiddleware` in the worker's command pipeline so
+the restored actor is evaluated for the current action. Middleware order can
+also authorize before publication where the application requires it.
 
 An actor-aware command implements `ActorAwareInterface` and exposes a public
 stored constructor-backed `actor` field. Guest is encoded as `{"type":"guest"}`
-and restored without repository access. Identity actors are encoded as
-`{"type":"identity","uuid":"…"}`. Restoration verifies the repository result's
-identity and checks that the command retains the exact restored actor object.
+and restored without calling the identity provider. Identity actors are
+encoded as `{"type":"identity","uuid":"…"}`. Restoration verifies the returned
+identity's UUID and checks that the command retains the exact restored actor
+object.
 The ordinary command state goes through the shared JSON codec and its lossless
 constructor reconstruction checks. An application can register a custom
 `CommandCodecInterface` for other actor or command formats.

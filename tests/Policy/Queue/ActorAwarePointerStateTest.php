@@ -4,15 +4,16 @@ declare(strict_types=1);
 
 use Componenta\CQRS\Queue\Exception\InvalidCommandPayloadException;
 use Componenta\CQRS\Tests\Support\ActorCodecFixture;
-use Componenta\CQRS\Policy\Transport\ActorRepositoryInterface;
+use Componenta\Identity\IdentityInterface;
+use Componenta\Identity\IdentityProviderInterface;
 use Componenta\Identity\UuidInterface;
 use Componenta\Policy\Actor\ActorAwareInterface;
 use Componenta\Policy\Actor\Guest;
 
 function actorPointerSerializer(): ActorCodecFixture
 {
-    return new ActorCodecFixture(new class () implements ActorRepositoryInterface {
-        public function findByUuid(UuidInterface $uuid): ?object
+    return new ActorCodecFixture(new class () implements IdentityProviderInterface {
+        public function findByUuid(UuidInterface $uuid): ?IdentityInterface
         {
             throw new LogicException('Guest requires no repository lookup.');
         }

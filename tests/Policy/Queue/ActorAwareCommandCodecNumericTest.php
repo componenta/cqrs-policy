@@ -4,14 +4,15 @@ declare(strict_types=1);
 
 use Componenta\CQRS\Queue\Exception\InvalidCommandPayloadException;
 use Componenta\CQRS\Tests\Support\ActorCodecFixture;
-use Componenta\CQRS\Policy\Transport\ActorRepositoryInterface;
+use Componenta\Identity\IdentityInterface;
+use Componenta\Identity\IdentityProviderInterface;
 use Componenta\Identity\UuidInterface;
 use Componenta\Policy\Actor\ActorAwareInterface;
 use Componenta\Policy\Actor\Guest;
 
-final readonly class ActorAwareNumericRepository implements ActorRepositoryInterface
+final readonly class ActorAwareNumericRepository implements IdentityProviderInterface
 {
-    public function findByUuid(UuidInterface $uuid): ?object
+    public function findByUuid(UuidInterface $uuid): ?IdentityInterface
     {
         return null;
     }

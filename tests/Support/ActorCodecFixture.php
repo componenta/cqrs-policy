@@ -5,16 +5,16 @@ declare(strict_types=1);
 namespace Componenta\CQRS\Tests\Support;
 
 use Componenta\CQRS\Policy\Queue\ActorAwareCommandCodec;
-use Componenta\CQRS\Policy\Transport\ActorRepositoryInterface;
 use Componenta\CQRS\Queue\CommandRegistration;
 use Componenta\CQRS\Queue\CommandRegistry;
 use Componenta\CQRS\Queue\EnqueueMiddleware;
+use Componenta\Identity\IdentityProviderInterface;
 use Componenta\Queue\MessageType;
 use Componenta\Queue\PublisherInterface;
 
 final readonly class ActorCodecFixture
 {
-    public function __construct(private ActorRepositoryInterface $actors)
+    public function __construct(private IdentityProviderInterface $actors)
     {
     }
 

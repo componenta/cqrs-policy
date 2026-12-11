@@ -5,19 +5,19 @@ declare(strict_types=1);
 namespace Componenta\CQRS\Policy\Queue;
 
 use Componenta\CQRS\Policy\Queue\Internal\ActorReference;
-use Componenta\CQRS\Policy\Transport\ActorRepositoryInterface;
 use Componenta\CQRS\Queue\CommandCodecInterface;
 use Componenta\CQRS\Queue\JsonCommandCodec;
+use Componenta\Identity\IdentityProviderInterface;
 use Componenta\Policy\Actor\ActorAwareInterface;
 use InvalidArgumentException;
 use Override;
 
-/** Restores one registered command with the current actor from the application's repository. */
+/** Restores one registered command with the current actor from the application's identity provider. */
 final readonly class ActorAwareCommandCodec implements CommandCodecInterface
 {
     private JsonCommandCodec $command;
 
-    public function __construct(string $commandClass, ActorRepositoryInterface $actors)
+    public function __construct(string $commandClass, IdentityProviderInterface $actors)
     {
         if (!is_a($commandClass, ActorAwareInterface::class, true)) {
             throw new InvalidArgumentException('The command class must implement ActorAwareInterface.');

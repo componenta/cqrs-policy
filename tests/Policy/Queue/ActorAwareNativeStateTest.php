@@ -7,7 +7,7 @@ use Componenta\CQRS\Command\Operation;
 use Componenta\CQRS\Queue\Exception\InvalidCommandPayloadException;
 use Componenta\Queue\PublisherInterface;
 use Componenta\CQRS\Tests\Support\ActorCodecFixture;
-use Componenta\CQRS\Policy\Transport\ActorRepositoryInterface;
+use Componenta\Identity\IdentityProviderInterface;
 use Componenta\Policy\Actor\ActorAwareInterface;
 use Componenta\Policy\Actor\Guest;
 
@@ -33,7 +33,7 @@ it('rejects inherited native state before sending an actor-aware command', funct
     $publisher->expects($this->never())->method('publish');
     $handler = $this->createMock(OperationHandlerInterface::class);
     $handler->expects($this->never())->method('handle');
-    $middleware = (new ActorCodecFixture($this->createStub(ActorRepositoryInterface::class)))->enqueue($command, $publisher);
+    $middleware = (new ActorCodecFixture($this->createStub(IdentityProviderInterface::class)))->enqueue($command, $publisher);
 
     expect(fn () => $middleware->execute(Operation::create($command), $handler))
         ->toThrow(InvalidCommandPayloadException::class, 'SplObjectStorage');
@@ -43,7 +43,7 @@ it('rejects inherited native state before sending an actor-aware command', funct
 
 it('rejects actor-aware reconstruction of native state before invoking the constructor or repository', function (): void {
     ActorNativeStorageCommand::$constructions = 0;
-    $repository = $this->createMock(ActorRepositoryInterface::class);
+    $repository = $this->createMock(IdentityProviderInterface::class);
     $repository->expects($this->never())->method('findByUuid');
     $serializer = new ActorCodecFixture($repository);
     $payload = '{"__componenta_cqrs":2,"data":{"actor":{"type":"identity","uuid":"00000000-0000-4000-8000-000000000007"},"id":7}}';
@@ -65,7 +65,7 @@ final class ActorStoredStateChild extends ActorStoredStateBase
 }
 
 it('preserves public actor-aware state inherited through a stdClass ancestor', function (): void {
-    $serializer = new ActorCodecFixture($this->createStub(ActorRepositoryInterface::class));
+    $serializer = new ActorCodecFixture($this->createStub(IdentityProviderInterface::class));
     $payload = $serializer->encode(new ActorStoredStateChild(new Guest(), 7));
     $restored = $serializer->decode($payload, ActorStoredStateChild::class);
 

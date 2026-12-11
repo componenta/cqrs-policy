@@ -5,8 +5,8 @@ declare(strict_types=1);
 use Componenta\CQRS\Queue\Exception\InvalidCommandPayloadException;
 use Componenta\CQRS\Policy\Queue\ActorAwareCommandCodec;
 use Componenta\CQRS\Tests\Support\ActorCodecFixture;
-use Componenta\CQRS\Policy\Transport\ActorRepositoryInterface;
 use Componenta\Identity\IdentityInterface;
+use Componenta\Identity\IdentityProviderInterface;
 use Componenta\Identity\Uuid;
 use Componenta\Identity\UuidInterface;
 use Componenta\Policy\Actor\ActorAwareInterface;
@@ -120,14 +120,14 @@ final readonly class PolicyTransportPrivateStateCommand implements ActorAwareInt
     ) {}
 }
 
-final class PolicyTransportActorRepository implements ActorRepositoryInterface
+final class PolicyTransportActorRepository implements IdentityProviderInterface
 {
     /** @var list<string> */
     public array $requested = [];
 
-    public function __construct(public ?object $actor) {}
+    public function __construct(public ?IdentityInterface $actor) {}
 
-    public function findByUuid(UuidInterface $uuid): ?object
+    public function findByUuid(UuidInterface $uuid): ?IdentityInterface
     {
         $this->requested[] = $uuid->toString();
 
@@ -221,24 +221,35 @@ it('fails closed when an identity actor cannot be restored', function (): void {
         ->toThrow(InvalidCommandPayloadException::class, 'was not found');
 });
 
-it('requires repository identity results to stay identifiable and match the requested UUID', function (
-    object $repositoryActor,
-    string $message,
+it('requires provider results to respect the return type and requested UUID', function (
+    IdentityProviderInterface $provider,
+    string $exception,
+    ?string $message = null,
 ): void {
     $requested = new PolicyTransportIdentityActor(1);
-    $serializer = new ActorCodecFixture(
-        new PolicyTransportActorRepository($repositoryActor),
-    );
+    $serializer = new ActorCodecFixture($provider);
 
-    expect(fn() => $serializer->decode(actorAwarePayload([
+    expect(fn () => $serializer->decode(actorAwarePayload([
         'actor' => identityActorReference($requested),
         'id' => 42,
         'tags' => [],
     ]), PolicyTransportActorCommand::class))
-        ->toThrow(InvalidCommandPayloadException::class, $message);
+        ->toThrow($exception, $message);
 })->with([
-    'non-identifiable result' => [new Guest(), 'non-identifiable actor'],
-    'different identity' => [new PolicyTransportIdentityActor(2), 'different identity'],
+    'non-identifiable result' => [
+        new class () implements IdentityProviderInterface {
+            public function findByUuid(UuidInterface $uuid): ?IdentityInterface
+            {
+                return new Guest();
+            }
+        },
+        TypeError::class,
+    ],
+    'different identity' => [
+        new PolicyTransportActorRepository(new PolicyTransportIdentityActor(2)),
+        InvalidCommandPayloadException::class,
+        'different identity',
+    ],
 ]);
 
 it('rejects a constructor that replaces the restored actor instance', function (): void {

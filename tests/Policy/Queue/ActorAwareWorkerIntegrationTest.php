@@ -8,7 +8,6 @@ use Componenta\CQRS\Command\Middleware\PolicyMiddleware;
 use Componenta\CQRS\Command\OperationInterface;
 use Componenta\CQRS\Command\OperationResult;
 use Componenta\CQRS\Policy\Queue\ActorAwareCommandCodec;
-use Componenta\CQRS\Policy\Transport\ActorRepositoryInterface;
 use Componenta\CQRS\Queue\Attribute\Async;
 use Componenta\CQRS\Queue\CommandRegistration;
 use Componenta\CQRS\Queue\CommandRegistry;
@@ -18,6 +17,8 @@ use Componenta\CQRS\Queue\ExecutionMode;
 use Componenta\CQRS\Queue\QueueCommandHandler;
 use Componenta\CQRS\Tests\Fixture\FakeActor;
 use Componenta\CQRS\Tests\Fixture\FakeContainer;
+use Componenta\Identity\IdentityInterface;
+use Componenta\Identity\IdentityProviderInterface;
 use Componenta\Identity\UuidInterface;
 use Componenta\Policy\Actor\ActorAwareInterface;
 use Componenta\Policy\Actor\Guest;
@@ -44,15 +45,15 @@ final readonly class PolicyQueuedCommand implements ActorAwareInterface
     }
 }
 
-final class PolicyQueueActorRepository implements ActorRepositoryInterface
+final class PolicyQueueActorRepository implements IdentityProviderInterface
 {
     public array $requested = [];
 
-    public function __construct(private ?object $actor)
+    public function __construct(private ?IdentityInterface $actor)
     {
     }
 
-    public function findByUuid(UuidInterface $uuid): ?object
+    public function findByUuid(UuidInterface $uuid): ?IdentityInterface
     {
         $this->requested[] = $uuid->toString();
 

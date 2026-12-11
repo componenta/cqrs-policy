@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace Componenta\CQRS\Policy\Queue\Internal;
 
-use Componenta\CQRS\Policy\Transport\ActorRepositoryInterface;
 use Componenta\CQRS\Queue\Exception\InvalidCommandPayloadException;
 use Componenta\CQRS\Queue\ObjectFieldCodecInterface;
 use Componenta\Identity\IdentityInterface;
+use Componenta\Identity\IdentityProviderInterface;
 use Componenta\Identity\Uuid;
 use Componenta\Policy\Actor\Guest;
 use Override;
@@ -16,7 +16,7 @@ use Throwable;
 /** @internal Policy owns the actor reference and its restoration. */
 final readonly class ActorReference implements ObjectFieldCodecInterface
 {
-    public function __construct(private ActorRepositoryInterface $actors)
+    public function __construct(private IdentityProviderInterface $actors)
     {
     }
 
@@ -76,9 +76,6 @@ final readonly class ActorReference implements ObjectFieldCodecInterface
         $actor = $this->actors->findByUuid($uuid);
         if ($actor === null) {
             throw new InvalidCommandPayloadException('Actor required by the command was not found.');
-        }
-        if (!$actor instanceof IdentityInterface) {
-            throw new InvalidCommandPayloadException('Actor repository returned a non-identifiable actor.');
         }
         if (!$actor->uuid->equals($uuid)) {
             throw new InvalidCommandPayloadException('Actor repository returned a different identity.');
