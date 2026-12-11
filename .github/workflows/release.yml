@@ -13,6 +13,8 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    env:
+      USE_QUEUE_CANDIDATE: ${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'Release v') }}
     strategy:
       fail-fast: false
       max-parallel: 1
@@ -28,6 +30,20 @@ jobs:
       - name: Configure Composer authentication
         run: composer config --global github-oauth.github.com "${{ github.token }}"
       - run: composer validate --strict
+      - name: Check out the CQRS Queue candidate
+        if: env.USE_QUEUE_CANDIDATE == 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: componenta/cqrs-queue
+          ref: e3e1f67619a131dfc193ebfce7a5f265167105a1
+          path: .ci/cqrs-queue
+          persist-credentials: false
+      - name: Select the pinned CQRS Queue source
+        if: env.USE_QUEUE_CANDIDATE == 'true'
+        shell: bash
+        run: |
+          composer config --json repositories.cqrs-queue '{"type":"path","url":".ci/cqrs-queue","options":{"symlink":true,"versions":{"componenta/cqrs-queue":"1.1.x-dev"}}}'
+          composer require --dev --no-update 'componenta/cqrs-queue:^1.1@dev'
       - name: Install dependency matrix
         shell: bash
         env:
@@ -45,6 +61,18 @@ jobs:
 
             sleep $((attempt * 20))
           done
+      - name: Verify which CQRS Queue sources were installed
+        if: env.USE_QUEUE_CANDIDATE == 'true'
+        shell: bash
+        run: |
+          php -r '
+          require "vendor/autoload.php";
+          $checkout = realpath(".ci/cqrs-queue");
+          $installation = Composer\InstalledVersions::getInstallPath("componenta/cqrs-queue");
+          if ($checkout === false || $installation === null || realpath($installation) !== $checkout) {
+              throw new RuntimeException("CQRS Queue did not resolve from the pinned checkout.");
+          }
+          '
       - run: composer test
       - run: composer analyse
 

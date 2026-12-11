@@ -3,6 +3,7 @@ name: Unified build integration
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -13,7 +14,7 @@ concurrency:
 
 jobs:
   integration:
-    uses: componenta/skeleton/.github/workflows/build-integration.yml@a2542b5eb572013380d88624ef7c07b1a4e84002
+    uses: componenta/skeleton/.github/workflows/build-integration.yml@8697b7d97b3efb5f9d53e40c86b83f65130b6678
     with:
       repository: ${{ github.repository }}
       revision: ${{ github.sha }}
