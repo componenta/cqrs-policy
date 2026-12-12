@@ -39,6 +39,7 @@ use Componenta\Queue\PublisherInterface;
 use Componenta\Queue\Redis\RedisQueue;
 use Componenta\Queue\Retry\NoRetryPolicy;
 use Componenta\Queue\Worker;
+use Componenta\Redis\Transport\PredisExecutor;
 use PHPUnit\Framework\Assert;
 use Predis\Client;
 use Psr\Clock\ClockInterface;
@@ -169,12 +170,14 @@ it('restores a reclaimed Redis Streams command and acknowledges it with the curr
     }
     $port = filter_var($configuredPort, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 65535]]);
     Assert::assertIsInt($port);
-    $redis = new Client(['host' => '127.0.0.1', 'port' => $port, 'timeout' => 2, 'read_write_timeout' => 2]);
+    $parameters = ['host' => '127.0.0.1', 'port' => $port, 'timeout' => 2, 'read_write_timeout' => 2];
+    $redis = new Client($parameters);
+    $executor = new PredisExecutor($parameters);
     $prefix = 'componenta:cqrs-policy-test-' . bin2hex(random_bytes(8));
     $wire = new JsonMessageCodec(new MessageLimits(4096, 16384, 2048, 8));
     $visibilityTimeout = 100;
     $queue = new RedisQueue(
-        static fn (string $command, string|int|float ...$arguments): mixed => $redis->executeRaw([$command, ...$arguments]),
+        $executor,
         'default',
         $wire,
         prefix: $prefix,
@@ -224,6 +227,7 @@ it('restores a reclaimed Redis Streams command and acknowledges it with the curr
         $firstReceiver->close();
         $recoveryReceiver->close();
         $observer->close();
+        $executor->close();
         $keys = $redis->executeRaw(['KEYS', $prefix . ':*']);
         if ($keys !== []) {
             $redis->executeRaw(['DEL', ...$keys]);
