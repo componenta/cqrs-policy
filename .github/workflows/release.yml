@@ -55,7 +55,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: componenta/queue
-          ref: f716e148856f0f5ed1885718e852832b8d333b6f
+          ref: c3ea98487c3d9926b79d6e1405db8f97d87d00c7
           path: .ci/queue
           persist-credentials: false
       - name: Check out the Redis transport
