@@ -14,18 +14,10 @@ final class PolicyMiddlewareFactory
 {
     public function __invoke(ContainerValue $container): PolicyMiddleware
     {
-        $resolver = $container->has(ActionIdResolverInterface::class)
-            ? $container->get(
-                ActionIdResolverInterface::class,
-                ActionIdResolverInterface::class,
-            )
-            : new ActionIdResolver();
+        $resolver = $container->findService(ActionIdResolverInterface::class) ?? new ActionIdResolver();
 
         return new PolicyMiddleware(
-            enforcer: $container->get(
-                PolicyEnforcer::class,
-                PolicyEnforcer::class,
-            ),
+            enforcer: $container->service(PolicyEnforcer::class),
             resolver: $resolver,
         );
     }
