@@ -28,13 +28,19 @@ use Componenta\Policy\PolicyEnforcer;
 use Componenta\Policy\PolicyInterface;
 use Componenta\Policy\Provider\ArrayPolicyProvider;
 use Componenta\Queue\Codec\JsonMessageCodec;
+use Componenta\Queue\Exception\DeliveryLostException;
 use Componenta\Queue\FailureQuery;
 use Componenta\Queue\FailureReason;
 use Componenta\Queue\InMemory\InMemoryQueue;
 use Componenta\Queue\MessageLimits;
+use Componenta\Queue\ProcessingContext;
 use Componenta\Queue\ProcessingResult;
+use Componenta\Queue\PublisherInterface;
+use Componenta\Queue\Redis\RedisQueue;
 use Componenta\Queue\Retry\NoRetryPolicy;
 use Componenta\Queue\Worker;
+use PHPUnit\Framework\Assert;
+use Predis\Client;
 use Psr\Clock\ClockInterface;
 
 #[Async('policy.content.update')]
@@ -78,8 +84,15 @@ final class PolicyQueueTerminal implements OperationHandlerInterface
 {
     public array $operations = [];
 
+    public function __construct(private readonly ?Closure $beforeResult = null)
+    {
+    }
+
     public function handle(OperationInterface $operation): OperationInterface
     {
+        if ($this->beforeResult !== null) {
+            ($this->beforeResult)();
+        }
         $this->operations[] = $operation;
 
         return $operation->withResult(new OperationResult('handled'));
@@ -96,6 +109,19 @@ function policyQueueFixture(PolicyQueueActorRepository $actors, PolicyQueueGate 
         }
     };
     $queue = new InMemoryQueue('default', $wire, $clock, 10_000, 3);
+    $terminal = new PolicyQueueTerminal();
+    [$bus, $commands] = policyQueueBus($actors, $policy, $queue->publisher(), $terminal);
+    $worker = new Worker($queue->receiver(), $wire, new QueueCommandHandler($bus, $commands, 'default'), new NoRetryPolicy());
+
+    return [$bus, $worker, $queue, $terminal];
+}
+
+function policyQueueBus(
+    PolicyQueueActorRepository $actors,
+    PolicyQueueGate $policy,
+    PublisherInterface $publisher,
+    PolicyQueueTerminal $terminal,
+): array {
     $commands = new CommandRegistry([
         CommandRegistration::fromAttribute(
             PolicyQueuedCommand::class,
@@ -103,17 +129,14 @@ function policyQueueFixture(PolicyQueueActorRepository $actors, PolicyQueueGate 
             new ContextHeaders(jsonAttributes: ['trace' => 'trace']),
         ),
     ]);
-    $terminal = new PolicyQueueTerminal();
     $bus = new CommandBus($terminal, [
         new PolicyMiddleware(new PolicyEnforcer(new ArrayPolicyProvider(new FakeContainer(), [
             PolicyQueuedCommand::class => $policy,
         ]))),
-        new EnqueueMiddleware($commands, ['default' => $queue->publisher()]),
+        new EnqueueMiddleware($commands, ['default' => $publisher]),
     ]);
-    $receiver = $queue->receiver();
-    $worker = new Worker($receiver, $wire, new QueueCommandHandler($bus, $commands, 'default'), new NoRetryPolicy());
 
-    return [$bus, $worker, $queue, $terminal];
+    return [$bus, $commands];
 }
 
 it('restores the current repository actor before the worker redispatches through policy', function (): void {
@@ -137,6 +160,76 @@ it('restores the current repository actor before the worker redispatches through
         ->and($received->attributes['trace'])->toBe(['step' => 1])
         ->and($received->attributes[EnqueueMiddleware::ATTR_EXECUTION_MODE])->toBe(ExecutionMode::SYNC)
         ->and($received->attributes[QueueCommandHandler::ATTR_ORIGINAL_OPERATION_ID])->toBe($operation->id->toString());
+});
+
+it('restores a reclaimed Redis Streams command and acknowledges it with the current worker', function (): void {
+    $configuredPort = getenv('COMPONENTA_TEST_REDIS_PORT');
+    if ($configuredPort === false || $configuredPort === '') {
+        $this->markTestSkipped('Set COMPONENTA_TEST_REDIS_PORT to an isolated loopback Redis instance.');
+    }
+    $port = filter_var($configuredPort, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 65535]]);
+    Assert::assertIsInt($port);
+    $redis = new Client(['host' => '127.0.0.1', 'port' => $port, 'timeout' => 2, 'read_write_timeout' => 2]);
+    $prefix = 'componenta:cqrs-policy-test-' . bin2hex(random_bytes(8));
+    $wire = new JsonMessageCodec(new MessageLimits(4096, 16384, 2048, 8));
+    $visibilityTimeout = 100;
+    $queue = new RedisQueue(
+        static fn (string $command, string|int|float ...$arguments): mixed => $redis->executeRaw([$command, ...$arguments]),
+        'default',
+        $wire,
+        prefix: $prefix,
+        visibilityTimeoutMilliseconds: $visibilityTimeout,
+    );
+
+    $senderActor = new FakeActor(1);
+    $currentActor = new FakeActor(1);
+    $repository = new PolicyQueueActorRepository($currentActor);
+    $policy = new PolicyQueueGate();
+    $previousDelivery = null;
+    $terminal = new PolicyQueueTerminal(static function () use (&$previousDelivery): void {
+        Assert::assertNotNull($previousDelivery);
+        expect($previousDelivery->acknowledge(...))->toThrow(DeliveryLostException::class);
+    });
+    [$bus, $commands] = policyQueueBus($repository, $policy, $queue->publisher(), $terminal);
+
+    $firstReceiver = $queue->receiver();
+    $recoveryReceiver = $queue->receiver();
+    $observer = $queue->receiver();
+    try {
+        $trace = ['step' => 1, 'sampled' => false, 'parent' => null, 'tags' => ['report', 2]];
+        $queued = $bus->dispatch(new PolicyQueuedCommand($senderActor, 42), ['trace' => $trace]);
+        expect($queued->result)->toBeNull()->and($terminal->operations)->toBe([]);
+        $previousDelivery = $firstReceiver->receive();
+        Assert::assertNotNull($previousDelivery);
+        expect($previousDelivery->metadata()->deliveryCount)->toBe(1);
+
+        $worker = new Worker($recoveryReceiver, $wire, new QueueCommandHandler($bus, $commands, 'default'), new NoRetryPolicy());
+        expect($worker->processOne(3000))->toBe(ProcessingResult::Acknowledged)
+            ->and($policy->actors)->toBe([$senderActor, $currentActor])
+            ->and($repository->requested)->toBe([$senderActor->uuid->toString()])
+            ->and($terminal->operations)->toHaveCount(1);
+
+        $handled = $terminal->operations[0];
+        $context = $handled->attributes[QueueCommandHandler::ATTR_PROCESSING_CONTEXT];
+        expect($handled->command->actor)->toBe($currentActor)
+            ->and($handled->command->id)->toBe(42)
+            ->and($handled->attributes['trace'])->toBe($trace)
+            ->and($handled->attributes[QueueCommandHandler::ATTR_ORIGINAL_OPERATION_ID])->toBe($queued->id->toString())
+            ->and($context)->toBeInstanceOf(ProcessingContext::class)
+            ->and($context->metadata->deliveryCount)->toBe(2)
+            ->and($context->metadata->retryCount)->toBe(0);
+        // Wait beyond the lease of the recovered delivery to check that it was settled.
+        expect($observer->receive(4 * $visibilityTimeout))->toBeNull();
+    } finally {
+        $firstReceiver->close();
+        $recoveryReceiver->close();
+        $observer->close();
+        $keys = $redis->executeRaw(['KEYS', $prefix . ':*']);
+        if ($keys !== []) {
+            $redis->executeRaw(['DEL', ...$keys]);
+        }
+        $redis->disconnect();
+    }
 });
 
 it('round-trips a guest command through the worker without repository lookup', function (): void {

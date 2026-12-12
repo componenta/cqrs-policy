@@ -13,7 +13,8 @@
     "require-dev": {
         "componenta/cqrs-queue": "^1.1",
         "pestphp/pest": "^4.0",
-        "phpstan/phpstan": "^2.0"
+        "phpstan/phpstan": "^2.0",
+        "predis/predis": "^3.8"
     },
     "suggest": {
         "componenta/cqrs-queue": "1.1+ provides native queued command delivery and actor-aware command codecs."
