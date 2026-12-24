@@ -12,7 +12,7 @@ permissions:
 
 env:
   USE_SOURCE_CANDIDATES: ${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'Release v') }}
-  IDENTITY_SOURCE_REF: 875f04fae456c2fdb9b2c6ac12354dc374d32913
+  IDENTITY_SOURCE_REF: e625a27504dc2e7d968a298bdae757d872c2adb6
 
 jobs:
   verify:
@@ -55,7 +55,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: componenta/queue
-          ref: 215c852c4bb5af631419f2f0995ef175a0ca49b1
+          ref: 242c87c8993720a1d3e817a6d3dcb0b66682a94b
           path: .ci/queue
           persist-credentials: false
       - name: Check out the Redis transport
@@ -63,7 +63,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: componenta/redis
-          ref: 54d4bc2b6a64140afaec04ff4ed1cb890c1948e5
+          ref: 63d6370e2bcdf9c7562dfbcdf1564c0fadbd05a9
           path: .ci/redis
           persist-credentials: false
       - name: Check out the CQRS Queue candidate
@@ -71,7 +71,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: componenta/cqrs-queue
-          ref: e3e1f67619a131dfc193ebfce7a5f265167105a1
+          ref: 5b34176b9988831531f6941074cc78410b1d7824
           path: .ci/cqrs-queue
           persist-credentials: false
       - name: Select the pinned Queue and Identity sources
