@@ -4,9 +4,7 @@ Policy middleware integration for `componenta/cqrs` and `componenta/policy`.
 
 ## Compatibility
 
-Version 4.1 supports CQRS 4 or 5, Config 3 or 4, and Policy 3 or 4. The PHP runtime
-floor remains 8.4. This update expands dependency compatibility without changing
-middleware APIs, actor selection, context propagation or serialization formats.
+CQRS Policy 5 requires PHP 8.5.13 or later in the PHP 8 series, CQRS 5.0.1, Config 4.1 and Policy 4.0.1 or compatible updates.
 
 The CQRS 5 / Config 4 / Policy 4 integration is verified with source registrations
 and the shared application build. Policy evaluation and actor-aware serialization

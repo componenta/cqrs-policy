@@ -35,10 +35,17 @@ use InvalidArgumentException;
  * @example Protected query carrying its actor explicitly
  * ```php
  * use Componenta\Policy\Actor\ActorAwareInterface;
- * use Componenta\Policy\Permission\Permission;
+ * use Componenta\Policy\Permission\PermissionInterface;
  * use Componenta\Policy\Policies\PermissionPolicy;
  *
- * #[PermissionPolicy(new Permission('comments.moderate'))]
+ * enum CommentPermission: string implements PermissionInterface
+ * {
+ *     case MODERATE = 'comments.moderate';
+ *
+ *     public function getName(): string { return $this->value; }
+ * }
+ *
+ * #[PermissionPolicy(CommentPermission::MODERATE)]
  * final readonly class GetAdminComments implements ActorAwareInterface
  * {
  *     public function __construct(
