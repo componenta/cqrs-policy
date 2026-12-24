@@ -12,7 +12,7 @@ permissions:
 
 env:
   USE_SOURCE_CANDIDATES: ${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'Release v') }}
-  IDENTITY_SOURCE_REF: e625a27504dc2e7d968a298bdae757d872c2adb6
+  IDENTITY_SOURCE_REF: 191517b84f7fa5c8d7fb45e3ff697c1d7f752f0a
 
 jobs:
   verify:
