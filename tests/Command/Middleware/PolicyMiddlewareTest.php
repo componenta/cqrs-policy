@@ -190,18 +190,21 @@ it('adds command and operation to array policy context', function (): void {
         ->and($capturedContext?->getAttribute(PolicyMiddleware::ATTR_OPERATION))->toBe($operation);
 });
 
-it('rejects an invalid command policy context value', function (): void {
+it('rejects an invalid command policy context', function (mixed $context, string $message): void {
     $command = new CommandPolicyActorAwareCommand(new FakeActor(1));
     $middleware = new PolicyMiddleware(makeCommandPolicyEnforcer([
         CommandPolicyActorAwareCommand::class => new Componenta\Policy\Policies\Allow(),
     ]));
     $operation = Operation::create($command, [
-        PolicyMiddleware::ATTR_POLICY_CONTEXT => 'invalid',
+        PolicyMiddleware::ATTR_POLICY_CONTEXT => $context,
     ]);
 
     expect(fn() => $middleware->execute($operation, commandPolicyTerminal()))
-        ->toThrow(InvalidArgumentException::class, 'must be an array');
-});
+        ->toThrow(InvalidArgumentException::class, $message);
+})->with([
+    'scalar value' => ['invalid', 'must be an array'],
+    'integer key after a valid key' => [['source' => 'test', 1 => 'invalid'], 'Policy context keys must be strings.'],
+]);
 
 it('never bypasses denied command policies for non-boolean or false skip flags', function (mixed $flag): void {
     $middleware = new PolicyMiddleware(makeCommandPolicyEnforcer([]));

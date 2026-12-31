@@ -153,7 +153,7 @@ it('passes the query into the policy context under ATTR_QUERY', function (): voi
     expect($policy->context?->getAttribute(PolicyMiddleware::ATTR_QUERY))->toBe($query);
 });
 
-it('rejects an invalid query policy context value', function (): void {
+it('rejects an invalid query policy context', function (mixed $context, string $message): void {
     $query = new FakeActorAwareQuery(new FakeActor(1));
     $middleware = new PolicyMiddleware(makeEnforcer([
         FakeActorAwareQuery::class => new Allow(),
@@ -161,10 +161,13 @@ it('rejects an invalid query policy context value', function (): void {
 
     expect(fn() => $middleware->handle(
         $query,
-        new Context([PolicyMiddleware::ATTR_POLICY_CONTEXT => 'invalid']),
+        new Context([PolicyMiddleware::ATTR_POLICY_CONTEXT => $context]),
         static fn() => 'ok',
-    ))->toThrow(InvalidArgumentException::class, 'must be an array');
-});
+    ))->toThrow(InvalidArgumentException::class, $message);
+})->with([
+    'scalar value' => ['invalid', 'must be an array'],
+    'integer key after a valid key' => [['source' => 'test', 1 => 'invalid'], 'Policy context keys must be strings.'],
+]);
 
 it('never bypasses denied query policies for non-boolean or false skip flags', function (mixed $flag): void {
     $middleware = new PolicyMiddleware(makeEnforcer([]));

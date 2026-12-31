@@ -7,6 +7,7 @@ use Componenta\Config\Environment;
 use Componenta\CQRS\Command\CommandBusInterface;
 use Componenta\CQRS\ConfigKey;
 use Componenta\CQRS\Query\QueryBusInterface;
+use Componenta\CQRS\Resolver\ActionIdResolverInterface;
 use Componenta\DI\ContainerFactory;
 use Componenta\Policy\Attribute\Policy;
 use Componenta\Policy\Context\ContextInterface;
@@ -50,7 +51,16 @@ final readonly class IntegratedPolicyHandler
     }
 }
 
-it('enforces configured and attribute policies through the registered command and query buses', function (): void {
+it('enforces configured and attribute policies through the registered command and query buses', function (bool $customResolver): void {
+    $action = $customResolver ? 'messages.read' : ConfiguredPolicyMessage::class;
+    $services = $customResolver ? [
+        ActionIdResolverInterface::class => new class implements ActionIdResolverInterface {
+            public function resolve(object $subject): string
+            {
+                return $subject instanceof ConfiguredPolicyMessage ? 'messages.read' : $subject::class;
+            }
+        },
+    ] : [];
     $registrations = array_map(static fn (string $message): array => [
         'message' => $message, 'service' => IntegratedPolicyHandler::class, 'method' => '__invoke',
     ], [ConfiguredPolicyMessage::class, AttributedPolicyMessage::class]);
@@ -60,13 +70,14 @@ it('enforces configured and attribute policies through the registered command an
         new \Componenta\Policy\ConfigProvider(),
         new \Componenta\CQRS\Policy\ConfigProvider(),
         static fn (): array => [
+            \Componenta\Config\ConfigKey::DEPENDENCIES => [\Componenta\Config\ConfigKey::SERVICES => $services],
             ConfigKey::COMMAND_HANDLERS => $registrations,
             ConfigKey::QUERY_HANDLERS => $registrations,
             ConfigKey::COMMAND_MIDDLEWARES => [\Componenta\CQRS\Command\Middleware\PolicyMiddleware::class],
             ConfigKey::QUERY_MIDDLEWARES => [\Componenta\CQRS\Query\Middleware\PolicyMiddleware::class],
             \Componenta\Policy\ConfigKey::POLICY => [
                 \Componenta\Policy\ConfigKey::POLICIES => [
-                    ConfiguredPolicyMessage::class => static fn (ContainerInterface $container): PolicyInterface => $container->get(IntegratedPolicy::class),
+                    $action => static fn (ContainerInterface $container): PolicyInterface => $container->get(IntegratedPolicy::class),
                 ],
             ],
         ],
@@ -81,4 +92,4 @@ it('enforces configured and attribute policies through the registered command an
     expect(fn () => $queries->handle(new AttributedPolicyMessage()))->toThrow(AccessDeniedException::class, 'integration denied');
     expect($container->get(IntegratedPolicyState::class)->handlerCalls)->toBe(2)
         ->and($container->get(IntegratedPolicyState::class)->policyCalls)->toBe(4);
-});
+})->with(['default action IDs' => false, 'application action IDs' => true]);

@@ -371,7 +371,10 @@ it('rejects malformed tagged actor references', function (
         ->toThrow(InvalidCommandPayloadException::class, $message);
 })->with([
     'guest extra state' => [['type' => 'guest', 'id' => 1], 'Guest actor reference'],
+    'numeric actor type' => [['type' => 42], 'Unsupported actor reference type "42"'],
+    'non-scalar actor type' => [['type' => ['guest']], 'Unsupported actor reference type "array"'],
     'identity misses uuid' => [['type' => 'identity'], 'Identity actor reference'],
+    'identity numeric uuid' => [['type' => 'identity', 'uuid' => 1], 'Identity actor UUID must be a string'],
     'identity malformed uuid' => [[
         'type' => 'identity',
         'uuid' => 'not-a-uuid',
